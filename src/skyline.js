@@ -48,7 +48,8 @@ function horizon(uniforms) {
           float glare = length(vec2(x, .426*y-.26-.32*day-.21*night));
           color += vec3(1.,.82,.59)*max(0.,1.-glare*3.)*(.41-.35*night)*(1.-gloom);
           color = mix(color,vec3(1.,.98,.87), (1.-smoothstep(.025,.028,glare))*(1.-gloom));
-          vec2 cloudUV = vec2(p.x*.64-drift,y*.19);
+          // Lite uses fixed cloud positions; weather still controls cloud cover.
+          vec2 cloudUV = vec2(p.x*.64,y*.19);
           float vapor = texture2D(noiseMap,cloudUV).r*.75 + texture2D(noiseMap,cloudUV*3.).g*.25;
           vec3 cloud = vec3(1.)*day+vec3(1.,.59,.56)*dusk+vec3(.18,.21,.33)*night;
           color = mix(color,cloud,.67*smoothstep(.70,.88,vapor+clouds*.25));

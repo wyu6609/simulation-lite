@@ -193,7 +193,6 @@ async function start(){
     sun.intensity=1.45-dark*.8
     sound.update(game.state,outside,now*.001,time)
     desk.update(time,game.state.inspectingPC)
-    textures.update(time)
     kitchen.userData.update(time)
     stationFlow(time,eye)
     pets.update(time,dt,eye,true,false)

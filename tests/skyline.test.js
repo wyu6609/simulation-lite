@@ -32,12 +32,17 @@ test('the entire outdoor view stays within two draws and reuses the same two tex
     assert.ok(map.image.width*map.image.height<=1536*192)
   }
   const {poses,phase}=group.getObjectByName('Newport, ferries and flights').material.uniforms
+  const sky=group.getObjectByName('Manhattan and Hudson').material
+  const cloudSample=sky.fragmentShader.match(/vec2 cloudUV = ([^;]+);/)[1]
+  assert.equal(cloudSample,'vec2(p.x*.64,y*.19)')
   update(0,.03,weather)
+  const waterDrift=sky.uniforms.drift.value
   const shuttle=poses.value[1]
   const initial=shuttle.clone()
   update(50,.03,weather,false)
   assert.ok(!group.visible && shuttle.equals(initial))
   update(60,.03,{...weather,day:0,night:1},true)
+  assert.ok(sky.uniforms.drift.value>waterDrift) // River remains animated.
   const at=ferryPose(60,{})
   assert.ok(group.visible)
   assert.deepEqual(phase.value.toArray(),[0,0,1])

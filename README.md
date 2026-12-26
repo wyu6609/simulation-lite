@@ -32,7 +32,7 @@ The browser needs WebGL 2 and hardware acceleration. Auto starts at the smallest
 | Medium | 300,000 | 1,100,000 |
 | High | 520,000 | 1,800,000 |
 
-The room uses vertex colors, merged geometry and flat contact shadows. Bathroom mirrors use static silver-gray surfaces without reflection render passes. The renderer skips rooms outside the camera view, pauses when the tab is hidden and suspends the covered 3D view while reading on a small screen.
+The room uses vertex colors, merged geometry and flat contact shadows. Bathroom mirrors use static silver-gray surfaces without reflection render passes. The portrait monitor uses a baked wallpaper with a minute-updated clock, and outdoor cloud positions are fixed while weather and waterfront activity remain dynamic. The renderer skips rooms outside the camera view, pauses when the tab is hidden and suspends the covered 3D view while reading on a small screen.
 
 ## Measured workload
 
