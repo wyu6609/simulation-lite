@@ -4,90 +4,23 @@ import * as THREE from 'three'
 import { createMirrors } from '../src/mirrors.js'
 
 function setup() {
-  const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(58,1.6,.025,100)
-  const wall=new THREE.Group(), sky=new THREE.Group(), shadow=new THREE.Group()
-  wall.name='Bathroom door'
-  sky.name='Hudson'
-  shadow.name='Contact shadows'
-  shadow.visible=false
-  scene.add(wall,sky,shadow)
+  const scene=new THREE.Scene()
   const mirrors=createMirrors(scene)
-  const vanity=scene.getObjectByName('Vanity mirror'), side=scene.getObjectByName('Cabinet mirror')
-  const passes=[]
-  const renderer={
-    target:null,
-    getRenderTarget(){ return this.target },
-    setRenderTarget(target){ this.target=target },
-    render(room,reflection) {
-      assert.strictEqual(room,scene)
-      assert.ok(reflection.layers.isEnabled(1))
-      for (const object of [sky,shadow,vanity,side]) assert.equal(object.visible,false)
-      passes.push([this.target.width,this.target.height])
-    },
-  }
-  function draw(time,tier=0) {
-    mirrors.update(renderer,camera,time,tier)
-    assert.equal(sky.visible,true)
-    assert.equal(shadow.visible,false)
-    assert.equal(renderer.target,null)
-  }
-  return {camera,mirrors,vanity,side,sky,shadow,wall,passes,draw,renderer}
+  return {mirrors,vanity:scene.getObjectByName('Vanity mirror'),side:scene.getObjectByName('Cabinet mirror')}
 }
 
-test('low tier staggers small mirror captures, respects occlusion and includes the head',()=>{
-  const {camera,passes,draw,wall,vanity,side,mirrors}=setup()
-  camera.position.set(5.83,1.61,5.92)
-  camera.rotation.y=-Math.PI/2
-  draw(0)
-  assert.ok(vanity.visible)
-  draw(16)
-  assert.ok(side.visible)
-  draw(35)
-  draw(124)
-  assert.deepEqual(passes,[[128,128],[64,128]])
-  draw(125)
-  draw(141)
-  assert.equal(passes.length,4)
-  camera.rotation.y=Math.PI/2
-  draw(300)
-  assert.ok(!vanity.visible && !side.visible)
-  camera.rotation.y=-Math.PI/2
-  camera.position.set(4,1.61,5.92)
-  wall.position.z=5.47-6.4075
-  draw(500)
-  assert.equal(passes.length,4)
-  wall.position.z=0
-  draw(600,2)
-  assert.deepEqual(passes.at(-1),[192,192])
+test('static mirrors stay visible without reflection rendering or render targets',()=>{
+  const {mirrors,vanity,side}=setup()
+  const renderer={render(){throw Error('Unexpected reflection render')}}
+  mirrors.update(renderer,null,0,0)
+  mirrors.invalidate()
+  for (const pane of [vanity,side]) {
+    assert.ok(pane.visible && pane.parent)
+    assert.equal(pane.material.map,null)
+  }
   mirrors.dispose()
   assert.equal(vanity.parent,null)
   assert.equal(side.parent,null)
-})
-
-test('losing graphics memory keeps both mirrors mounted and refreshes their images',()=>{
-  const {camera,passes,draw,vanity,side,mirrors}=setup()
-  camera.position.set(5.83,1.61,5.92)
-  camera.rotation.y=-Math.PI/2
-  draw(0)
-  draw(16)
-  mirrors.invalidate()
-  assert.ok(vanity.parent && side.parent)
-  assert.ok(!vanity.visible && !side.visible)
-  draw(32)
-  draw(48)
-  assert.ok(vanity.visible && side.visible)
-  assert.equal(passes.length,4)
-})
-
-test('an interrupted reflection restores the main camera target and all visibility flags',()=>{
-  const {camera,sky,shadow,renderer,draw}=setup()
-  camera.position.set(5.83,1.61,5.92)
-  camera.rotation.y=-Math.PI/2
-  renderer.render=()=>{ throw Error('interrupted') }
-  assert.throws(()=>draw(0),/interrupted/)
-  assert.equal(renderer.target,null)
-  assert.equal(sky.visible,true)
-  assert.equal(shadow.visible,false)
 })
 
 test('cabinet responds to gaze, panel hit and a tap on the exposed shelves',()=>{

@@ -32,7 +32,7 @@ The browser needs WebGL 2 and hardware acceleration. Auto starts at the smallest
 | Medium | 300,000 | 1,100,000 |
 | High | 520,000 | 1,800,000 |
 
-The room uses vertex colors, merged geometry and flat contact shadows. Only visible mirrors refresh, at most one per frame. The renderer skips rooms outside the camera view, pauses when the tab is hidden and suspends the covered 3D view while reading on a small screen.
+The room uses vertex colors, merged geometry and flat contact shadows. Bathroom mirrors use static silver-gray surfaces without reflection render passes. The renderer skips rooms outside the camera view, pauses when the tab is hidden and suspends the covered 3D view while reading on a small screen.
 
 ## Measured workload
 
@@ -47,7 +47,7 @@ One matched run of both production builds used Chromium software WebGL, a 360 ×
 | Kitchen island triangles | 27,130 | 8,120 |
 | Desk / lounge / kitchen draw calls | 24 / 7 / 20 | 23 / 7 / 18 |
 
-The storage estimate counts attached geometry buffers and textures. It excludes driver allocations, browser compositor memory and depth buffers. A physical LG K51 still needs a device test. To measure one, open the frame timings link, walk between the desk and kitchen, pan across the skyline, use the mirrors, then rotate and resume from the background. Check frame times during movement because idle rendering slows intentionally.
+The storage estimate counts attached geometry buffers and textures. It excludes driver allocations, browser compositor memory and depth buffers. A physical LG K51 still needs a device test. To measure one, open the frame timings link, walk between the desk and kitchen, pan across the skyline, visit the bathroom, then rotate and resume from the background. Check frame times during movement because idle rendering slows intentionally.
 
 ## Development
 
