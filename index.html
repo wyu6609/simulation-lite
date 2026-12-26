@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#19182c" />
+    <meta
+      name="description"
+      content="Explore William Yu's interactive 3D apartment in Jersey City. Meet four cats and visit the portfolio from the desk."
+    />
+    <title>Daydream Sim Lite | William Yu</title>
+    <link rel="canonical" href="https://wyu6609.github.io/simulation-lite/" />
+    <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" type="image/x-icon" />
+    <link rel="icon" href="./icons/sunset-16.png" sizes="16x16" type="image/png" />
+    <link rel="icon" href="./icons/sunset-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="./icons/sunset-48.png" sizes="48x48" type="image/png" />
+    <link rel="icon" href="./icons/sunset-96.png" sizes="96x96" type="image/png" />
+    <link rel="icon" href="./icons/sunset-192.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="./sunset.svg" sizes="any" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180" />
+    <link rel="manifest" href="./site.webmanifest" />
+    <meta name="apple-mobile-web-app-title" content="Daydream Sim Lite" />
+    <meta name="application-name" content="Daydream Sim Lite" />
+    <meta name="msapplication-TileColor" content="#19182c" />
+    <meta name="msapplication-TileImage" content="./icons/sunset-192.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://wyu6609.github.io/simulation-lite/" />
+    <meta property="og:site_name" content="Daydream Sim Lite" />
+    <meta property="og:title" content="Daydream Sim Lite | William Yu" />
+    <meta property="og:description" content="Explore my Jersey City apartment in 3D, meet four cats and watch the Manhattan skyline change with the weather." />
+    <meta property="og:image" content="https://wyu6609.github.io/simulation-lite/icons/sunset-share.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Simulation’s pixel-art sunset over the Manhattan skyline" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Daydream Sim Lite | William Yu" />
+    <meta name="twitter:description" content="Explore my Jersey City apartment in 3D, meet four cats and watch the Manhattan skyline change with the weather." />
+    <meta name="twitter:image" content="https://wyu6609.github.io/simulation-lite/icons/sunset-share.png" />
+    <meta name="twitter:image:alt" content="Simulation’s pixel-art sunset over the Manhattan skyline" />
+    <link rel="preload" as="image" href="./avatar.webp" />
+    <link rel="preconnect" href="https://www.yuwilliam.com" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <main id="game" aria-label="First-person apartment">
+      <canvas
+        id="view"
+        tabindex="0"
+        aria-label="Apartment. Drag to look. Press F to interact, E for phone portfolio, G for Desk View or ? for controls."
+      ></canvas>
+      <div id="monitor" hidden>
+        <iframe
+          id="desktopSite"
+          title="William Yu's interactive portfolio"
+          allow="fullscreen; geolocation https://www.yuwilliam.com"
+          tabindex="-1"
+        ></iframe>
+        <div id="screenCursor" aria-hidden="true" hidden>
+          <svg viewBox="0 0 32 38" width="60" height="72" shape-rendering="crispEdges">
+            <path d="M1 1v31l8-7 6 12 7-4-6-11h11Z" stroke="#13172b" stroke-width="3" fill="#fffde5" />
+          </svg>
+        </div>
+        <p class="opening">Opening portfolio…</p>
+      </div>
+      <div id="loading" class="status">
+        <span id="loadingStage" role="status">Entering the apartment</span>
+        <span id="loadingPercent" aria-hidden="true"></span>
+        <div role="progressbar" aria-labelledby="loadingStage"></div>
+      </div>
+      <header>
+        <div class="identity">
+          <img src="./sunset.svg" width="52" height="52" alt="" />
+          <div>
+            <h1><span>DAYDREAM SIM</span></h1>
+            <p>Jersey City, NJ <b>·</b> <span id="floor">Floor 38</span></p>
+          </div>
+        </div>
+        <a
+          id="portfolio"
+          href="https://www.yuwilliam.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Visit yuwilliam.com, opens in a new tab"
+          ><span><span class="visit">Visit </span>yuwilliam.com</span>
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+            <path fill="currentColor" d="M4 1h13v13h-3V6h-2v2h-2v2H8v2H6v2H4v2H1v-3h2v-2h2V9h2V7h2V5h2V4H4z" />
+          </svg>
+        </a>
+      </header>
+      <button type="button" class="nearby" id="rest" aria-keyshortcuts="F" hidden>
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path />
+        </svg>
+        <span></span>
+        <kbd aria-hidden="true">F</kbd>
+      </button>
+      <div id="remark" role="status" aria-live="polite" hidden></div>
+      <div id="controls" hidden>
+        <div id="joy" aria-label="Movement joystick" hidden><span></span></div>
+        <button id="fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path class="expand" d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5" />
+            <path class="collapse" d="M7 2v5H2M18 7h-5V2M13 18v-5h5M2 13h5v5" />
+          </svg>
+        </button>
+        <nav aria-label="Simulation controls">
+          <div id="move" hidden><kbd>WASD</kbd> Move</div>
+          <button type="button" id="pose" aria-keyshortcuts="F">
+            <kbd aria-hidden="true">F</kbd>
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/>
+            </svg>
+            <span>Stand up</span>
+          </button>
+          <button id="phone" type="button" title="View portfolio on phone (E)" aria-controls="desktopSite" aria-keyshortcuts="E" aria-pressed="false" hidden>
+            <kbd aria-hidden="true">E</kbd>
+            <svg viewBox="0 0 16 24" width="14" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="13" height="21" rx="3"/><path d="M6.5 4h3M6 19.5h4"/>
+            </svg>
+            <span>Phone View</span>
+          </button>
+          <button type="button" id="putDown" aria-keyshortcuts="F" hidden disabled><kbd aria-hidden="true">F</kbd><span>Put down</span></button>
+          <button id="zoom" type="button" aria-pressed="false" aria-controls="desktopSite" aria-keyshortcuts="z">
+            <kbd aria-hidden="true">Z</kbd>
+            <svg class="enlarge" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <svg class="return" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M8 3 2 9l6 6M2 9h14" />
+            </svg>
+            <span>Read portfolio</span>
+          </button>
+          <div class="drag">
+            <svg width="16" height="20" viewBox="0 0 16 20" fill="none" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="13" height="17" rx="6" stroke="currentColor" stroke-width="2" />
+              <path d="M8 5v4" stroke="currentColor" stroke-width="2" /></svg
+            >Drag to look
+          </div>
+        </nav>
+        <button id="help" type="button" aria-controls="manual" aria-label="Controls and settings">?</button>
+      </div>
+      <p id="fullscreenHint" role="status"></p>
+      <dialog id="intro" aria-labelledby="introTitle" aria-describedby="introDescription">
+        <form method="dialog">
+          <h2 id="introTitle">Welcome to Daydream Sim Lite</h2>
+          <p id="introDescription">Explore a 3D apartment overlooking the Hudson with four cats.</p>
+          <div class="intro-guide">
+            <strong>Best experience</strong>
+            <p>Use an up-to-date browser with WebGL 2 and hardware acceleration. Auto adjusts the 3D resolution as you explore. Choose Safe Mode for older phones.</p>
+          </div>
+          <button type="submit" class="intro-primary" value="auto" autofocus>Start in Auto</button>
+          <button type="submit" class="intro-secondary" value="ultra-low">Start in Safe Mode</button>
+          <p class="intro-note">Change graphics anytime in the [?] controls.</p>
+        </form>
+      </dialog>
+      <dialog id="manual" aria-labelledby="help-title">
+        <form method="dialog">
+          <div class="row">
+            <h2 id="help-title">Controls</h2>
+            <button autofocus value="close" aria-label="Close controls">×</button>
+          </div>
+          <div class="graphics">
+            <label>Graphics
+              <select id="quality" aria-describedby="qualityHint">
+                <option value="auto">Auto (Recommended)</option>
+                <option value="ultra-low" data-hint="Smallest 3D buffer for older devices.">Ultra-low (Speed)</option>
+                <option value="low" data-hint="Lower resolution and smaller mirrors.">Low (Performance)</option>
+                <option value="medium" data-hint="Balanced detail for the apartment and mirrors.">Medium (Balanced)</option>
+                <option value="high" data-hint="Sharpen the 3D scene and mirror details.">High (Ultra quality)</option>
+              </select>
+            </label>
+            <p id="qualityHint" aria-live="polite"></p>
+            <label>Low-Spec Safe Mode <input type="checkbox" id="safeMode" aria-describedby="qualityHint" /></label>
+            <label>Performance overlay <input type="checkbox" id="showPerformance" /></label>
+          </div>
+          <dl>
+            <dt>Look around</dt>
+            <dd>Drag<span class="keys"> or use arrows</span></dd>
+            <dt>Walk</dt>
+            <dd><kbd>WASD</kbd><span class="touch">Joystick</span></dd>
+            <dt class="keys">Center view</dt>
+            <dd class="keys"><kbd>R</kbd></dd>
+            <dt>Interact</dt>
+            <dd><span class="keys">Click or press <kbd>F</kbd></span><span class="touch">Tap object or prompt</span></dd>
+            <dt class="keys">Desk View</dt>
+            <dd class="keys"><kbd>G</kbd></dd>
+            <dt class="keys">Phone View</dt>
+            <dd class="keys"><kbd>E</kbd></dd>
+            <dt class="keys">Read or enlarge portfolio</dt>
+            <dd class="keys"><kbd>Z</kbd></dd>
+            <dt>Use monitor or phone</dt>
+            <dd><span class="keys">Click</span><span class="touch">Tap</span> or scroll</dd>
+            <dt>Exit monitor or phone</dt>
+            <dd><span class="keys">Click outside or <kbd>Esc</kbd></span><span class="touch">Tap outside</span></dd>
+          </dl>
+          <label
+            >Look sensitivity
+            <input
+              aria-label="Look sensitivity"
+              id="sensitivity"
+              type="range"
+              min="0.4"
+              step="0.1"
+              max="2"
+              value="1"
+          /></label>
+          <label>Sound effects <input id="sound" type="checkbox" checked /></label>
+          <div class="display-options">
+            <button id="full" type="button">Enter fullscreen</button>
+            <button id="landscape" type="button">Landscape fullscreen</button>
+          </div>
+          <div class="conditions">
+            <strong id="localTime"></strong>
+            <span id="weather"></span>
+            <small>Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
+              (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>), adapted for the skyline.</small>
+          </div>
+        </form>
+      </dialog>
+      <noscript>Enable JavaScript to explore this apartment.</noscript>
+    </main>
+    <script>
+      // Keep older Safari from getting stuck at the loading screen even
+      // when it cannot parse the modern module bundle.
+      if (!window.WebGL2RenderingContext) {
+        document.getElementById('loadingStage').textContent =
+          'This 3D apartment needs WebGL 2. Open the portfolio above or use a newer browser.'
+        document.querySelector('#loading [role="progressbar"]').hidden = true
+      }
+    </script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

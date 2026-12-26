@@ -1,0 +1,17 @@
+Driver dialogue from William Yu's Pearl Garage
+https://github.com/wyu6609/pearl-garage
+
+Short excerpts edited from public/audio and timed with src/drive/lines.js.
+Original voice rendered using Kokoro-82M (bm_lewis and bm_george).
+The simulation streams these mono clips on demand.
+
+minute.mp3: last-song.mp3, cues 8..8
+score.mp3: morning-joy.mp3, cues 10 onward
+adult.mp3: morning-ticket.mp3, cues 7..8
+tab.mp3: witness.mp3, cues 0..1
+midnight.mp3: morning-keys.mp3, cues 7..9
+sleep.mp3: witness.mp3, cues 5..6
+
+New desk, kitchen and bathroom dialogue was synthesized offline using the
+Pearl Garage driver voices in Kokoro-82M v1.0 (60% bm_lewis, 40% bm_george).
+https://huggingface.co/hexgrad/Kokoro-82M

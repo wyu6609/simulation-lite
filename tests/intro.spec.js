@@ -1,0 +1,102 @@
+import { test, expect } from './site.js'
+
+test.use({viewport:{width:360,height:740},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
+test.beforeEach(async({context})=>{
+  await context.route('https://api.open-meteo.com/**',route=>route.fulfill({json:{current:{weather_code:0,temperature_2m:60,cloud_cover:10}}}))
+  await context.route('https://www.yuwilliam.com/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Portfolio</title><h1>William Yu</h1>'}))
+})
+test('first visit can choose Safe Mode before graphics allocation and remembers the choice',async({page})=>{
+  test.setTimeout(100000)
+  await page.addInitScript(()=>{
+    window.glStarts=0
+    const context=HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext=function(type,...args) {
+      if(type==='webgl2') window.glStarts++
+      return context.call(this,type,...args)
+    }
+  })
+  await page.goto('./',{waitUntil:'domcontentloaded'})
+  const intro=page.getByRole('dialog',{name:'Welcome to Daydream Sim'})
+  await expect(intro).toBeVisible()
+  expect(await page.evaluate(()=>window.glStarts)).toBe(0)
+  await page.setViewportSize({width:740,height:360})
+  await expect(intro.getByRole('button',{name:'Start in Safe Mode'})).toBeInViewport()
+  await intro.getByRole('button',{name:'Start in Safe Mode'}).tap()
+  await expect(intro).toBeHidden()
+  await expect(page.locator('#controls')).toBeVisible({timeout:45000})
+  await expect(page.locator('#quality')).toHaveValue('ultra-low')
+  expect(await page.evaluate(()=>localStorage.getItem('simulation-lite:graphics'))).toBe('ultra-low')
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(page.locator('#controls')).toBeVisible({timeout:45000})
+  await expect(intro).toBeHidden()
+  await expect(page.locator('#quality')).toHaveValue('ultra-low')
+})
+test('a low-memory eight-core phone automatically gets the smallest drawing budget',async({page})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'deviceMemory',{value:4})
+    Object.defineProperty(navigator,'hardwareConcurrency',{value:8})
+  })
+  const requests=[]
+  page.on('request',request=>requests.push(request.url()))
+  await page.goto('./?quality=auto',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#controls')).toBeVisible({timeout:45000})
+  await expect(page.locator('#quality')).toHaveValue('auto')
+  await expect(page.locator('#qualityHint')).toContainText('Ultra-low')
+  for (const [width,height] of [[360,780],[780,360]]) {
+    await page.setViewportSize({width,height})
+    await expect.poll(()=>page.locator('#view').evaluate(c=>c.width>c.height)).toBe(width>height)
+    const pixels=await page.locator('#view').evaluate(c=>c.width*c.height)
+    expect(pixels).toBeGreaterThan(0)
+    expect(pixels).toBeLessThanOrEqual(126000)
+  }
+  expect(requests.filter(url=>/garage|\.(glb|gltf|ktx2)(\?|$)/i.test(url))).toEqual([])
+})
+test('explicit graphics link bypasses onboarding',async({page})=>{
+  await page.goto('./?quality=low',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#controls')).toBeVisible({timeout:45000})
+  await expect(page.locator('#intro')).toBeHidden()
+  await expect(page.locator('#quality')).toHaveValue('low')
+})
+test('older WebGL browsers without native dialog methods can choose Safe and use settings',async({page})=>{
+  test.setTimeout(180000)
+  await page.addInitScript(()=>{
+    Object.defineProperty(Array.prototype,'at',{value:undefined,configurable:true,writable:true})
+    for(const name of ['showModal','close']) Object.defineProperty(HTMLDialogElement.prototype,name,{value:undefined,configurable:true})
+  })
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.goto('./',{waitUntil:'domcontentloaded'})
+  const intro=page.getByRole('dialog',{name:'Welcome to Daydream Sim'})
+  await expect(intro).toBeVisible()
+  const auto=intro.getByRole('button',{name:'Start in Auto'})
+  const safe=intro.getByRole('button',{name:'Start in Safe Mode'})
+  await expect(auto).toBeFocused()
+  await page.setViewportSize({width:740,height:360})
+  await expect(safe).toBeInViewport()
+  await page.setViewportSize({width:360,height:740})
+  await page.keyboard.press('Shift+Tab')
+  await expect(safe).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(auto).toBeFocused()
+  await safe.tap()
+  await expect(intro).toBeHidden()
+  await expect(page.locator('#controls')).toBeVisible({timeout:45000})
+  await expect(page.locator('#quality')).toHaveValue('ultra-low')
+  expect(await page.evaluate(()=>[1,2,3].at(-1))).toBe(3)
+  await page.locator('#help').tap()
+  const manual=page.getByRole('dialog',{name:'Controls'})
+  await expect(manual).toBeVisible()
+  await page.locator('#quality').selectOption('low')
+  await expect(page.locator('#quality')).toHaveValue('low')
+  await page.keyboard.press('Escape')
+  await expect(manual).toBeHidden()
+  await expect(page.locator('#view')).toBeFocused()
+  await page.locator('#help').tap()
+  await manual.getByRole('button',{name:'Close controls'}).tap()
+  await expect(manual).toBeHidden()
+  await page.goto('./?quality=low&view=garage',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#floor')).toHaveText('Floor 38',{timeout:60000})
+  await expect(page.locator('#pose')).toHaveAccessibleName('Stand up',{timeout:60000})
+  await expect(page.locator('#doorExit')).toHaveCount(0)
+  expect(errors).toEqual([])
+})

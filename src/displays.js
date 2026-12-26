@@ -1,0 +1,269 @@
+import * as THREE from 'three'
+import { roundedRect, imageReady, fontReady } from './canvasCompat.js'
+import { gradient, canvasLayer, createWallpaperLayers } from './wallpaperArt.js'
+
+export function texture(width, height, artist, pixel = false) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  artist(canvas.getContext('2d'), width, height)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  if (pixel) map.magFilter = THREE.NearestFilter
+  map.anisotropy = 1
+  return map
+}
+
+
+function star(ctx, x, y, s, color) {
+  ctx.fillStyle = color
+  ctx.fillRect(x - s, y, 2 * s + 1, 1)
+  ctx.fillRect(x, y - s, 1, 2 * s + 1)
+}
+
+// Coalesce time changes while the screen is outside every camera. The
+// first pass to see it (including a mirror) gets the current minute.
+export function bindDisplayClock(material, clock, paint) {
+  let latest, dirty = false
+  clock.onMinute(time => {
+    latest = time
+    dirty = true
+  })
+  material.onBeforeRender = () => {
+    if (!dirty) return
+    paint(latest)
+    dirty = false
+  }
+  return { paintNow: material.onBeforeRender, invalidate() { dirty = true } }
+}
+
+function portrait(avatar, map) {
+  function paint(ctx, w, h) {
+    ctx.fillStyle = gradient(ctx, 0, h, ['#171f40', '#131932', '#1f2347'])
+    ctx.fillRect(0, 0, w, h)
+    const light = ctx.createRadialGradient(840, 200, 60, 840, 200, 470)
+    light.addColorStop(0, '#445996')
+    light.addColorStop(1, '#33246100')
+    ctx.fillStyle = light
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#93a7ef15'
+    for (let i = 0; i < w; i += 36) ctx.fillRect(i, 0, 1, h)
+    for (let i = 0; i < h; i += 36) ctx.fillRect(0, i, w, 1)
+    for (let i = 0; i < 26; i++) {
+      const x = 545 + ((i * 207) % 515),
+        y = (i * 181) % 450
+      star(ctx, x, y, i % 5 === 1 ? 6 : 2, '#c1d8ffb3')
+    }
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(832, 224, 164, 0, Math.PI * 2)
+    ctx.clip()
+    ctx.fillStyle = gradient(ctx, 60, 330, ['#b7dfff', '#73a8fb', '#8b85ee'])
+    ctx.fillRect(660, 55, 344, 340)
+    ctx.imageSmoothingEnabled = false
+    if (avatar) ctx.drawImage(avatar, 662, 54, 340, 340)
+    else {
+      ctx.font = '700 120px "IBM Plex Mono", monospace'
+      ctx.fillStyle = '#191d42'
+      ctx.fillText('WY', 760, 261)
+    }
+    ctx.restore()
+    ctx.strokeStyle = '#bdecff'
+    ctx.lineWidth = 5
+    ctx.stroke()
+    ctx.fillStyle = '#a7d9ff'
+    ctx.font = '400 29px Silkscreen, monospace'
+    ctx.fillText('> HELLO WORLD', 70, 106)
+    ctx.fillStyle = '#fff8e7'
+    ctx.font = '700 92px "IBM Plex Mono",monospace'
+    ctx.letterSpacing = '-6px'
+    ctx.fillText('William Yu', 65, 205)
+    const end = ctx.measureText('William Yu').width + 76
+    ctx.fillStyle = '#86cfff'
+    ctx.fillRect(end, 190, 15, 15)
+    ctx.letterSpacing = '0px'
+    ctx.fillStyle = '#d4d9fa'
+    ctx.font = '500 38px "IBM Plex Mono",monospace'
+    ctx.fillText('Software Engineer', 72, 266)
+    ctx.fillStyle = '#448aca'
+    ctx.fillRect(72, 312, 342, 65)
+    ctx.fillStyle = '#95dcff'
+    ctx.fillRect(72, 306, 342, 65)
+    ctx.fillStyle = '#141b3b'
+    ctx.font = '700 31px "IBM Plex Mono",monospace'
+    ctx.fillText('View portfolio', 93, 349)
+    ctx.fillRect(368, 327, 23, 5)
+    ctx.fillRect(386, 327, 5, 23)
+    for (let i = 0; i < 5; i++) ctx.fillRect(381 - 4 * i, 332 + 4 * i, 6, 6)
+  }
+  const ctx=map.image.getContext('2d')
+  ctx.save()
+  ctx.scale(.6,.6)
+  paint(ctx,1080,450)
+  ctx.restore()
+  map.needsUpdate = true
+}
+
+// Draw at the portrait screen's native aspect, independent of the game buffer.
+// Clouds, sky and meadow are painted once, then sampled by the monitor shader.
+function wallpaper(clock, face, time, prepared) {
+  const w=360,h=640,layer=canvasLayer
+  const {sky,far,high,near,meadow}=prepared ?? createWallpaperLayers()
+  // Supersample only the minute-updated strip. Keep the desktop layout in
+  // wallpaper pixels so the clock and icons stay the same size in the scene.
+  const density = 1
+  const bar = layer(w * density, 17 * density)
+  bar.scale(density, density)
+  const taskbar = layerMap(bar.canvas)
+  taskbar.value.anisotropy = 4
+  function paintClock(time) {
+    bar.clearRect(0, 0, w, 17)
+    bar.fillStyle = '#111a2be8'
+    bar.fillRect(0, 0, w, 17)
+    const icons = [
+      '#36bdf7',
+      '#c4d6ff',
+      '#ffc253',
+      '#2adac5',
+      '#b68fff',
+      '#ec6567',
+      '#70b3ff',
+      '#84c56e',
+      '#ff8132',
+    ]
+    icons.forEach((color, i) => {
+      bar.fillStyle = color
+      bar.beginPath()
+      roundedRect(bar,120 + i * 14, 4, 8, 8, i % 2 ? 4 : 1.5)
+      bar.fill()
+      bar.fillStyle = '#fff9'
+      bar.fillRect(122 + i * 14, 6, 4, 2)
+    })
+    bar.fillStyle = '#ffffff'
+    bar.font = '700 6px "IBM Plex Mono", monospace'
+    bar.textAlign = 'right'
+    // Leave a gap after the tray even with a two-digit hour.
+    bar.fillText(time, w - 3, 11)
+    for (let i = 0; i < 4; i++) bar.fillRect(w - 51 + i * 2, 11 - i, 1, i + 1)
+    bar.fillRect(w - 40, 7, 6, 4)
+    taskbar.value.needsUpdate = true
+  }
+  const displayClock = bindDisplayClock(face, clock, paintClock)
+  displayClock.paintNow()
+
+  // Keep the painted layers on the GPU. The shader moves each cloud
+  // bank independently and bends the grass most at the tips. Only the
+  // small clock strip needs a fresh upload once per minute.
+  function layerMap(canvas) {
+    const map = new THREE.CanvasTexture(canvas)
+    map.colorSpace = THREE.SRGBColorSpace
+    return { value: map }
+  }
+  const uniforms = {
+    sky: layerMap(sky),
+    farBank: layerMap(far.canvas),
+    middleBank: layerMap(high.canvas),
+    nearBank: layerMap(near.canvas),
+    meadow: layerMap(meadow),
+    taskbar,
+    time,
+  }
+  // Bake the crop rectangles into the shader. Keep coordinates and their
+  // derivatives in the original wallpaper pixels for every device.
+  const crop = bank => `vec2(${h - bank.bottom}., ${bank.canvas.height}.)`
+  face.setValues({
+    uniforms,
+    vertexShader: `
+      uniform float time;
+      varying vec2 coord;
+      varying vec4 drift;
+      void main() {
+        coord = uv;
+        // All four offsets are uniform across the monitor, even up close.
+        drift = vec4(18., 33., 43., 1.6) * sin(time * vec4(.11, .14, .19, 2.8));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 coord;
+      varying vec4 drift;
+      uniform float time;
+      uniform sampler2D sky, farBank, middleBank, nearBank, meadow, taskbar;
+      vec3 paint(vec3 background, vec4 layer) {
+        return mix(background, layer.rgb, layer.a);
+      }
+      vec4 cloud(sampler2D bank, vec2 p, float shift, vec2 crop, vec2 dx, vec2 dy) {
+        vec2 size = vec2(456., crop.y);
+        vec2 uv = vec2(p.x + 48. - shift, p.y - crop.x) / size;
+        return textureGrad(bank, uv, dx / size, dy / size);
+      }
+      void main() {
+        vec2 p = coord * vec2(360., 640.);
+        float lift = drift.w * smoothstep(592., 620., p.y);
+        vec3 color = texture2D(sky, vec2(coord.x, (p.y + lift - 128.) / 512.)).rgb;
+        // Use explicit gradients for correct mip selection at layer edges.
+        // At long range the coarse mip levels can extend into the clear gutter.
+        vec2 dx = dFdx(p), dy = dFdy(p);
+        bool distant = max(dot(dx, dx), dot(dy, dy)) > 64.;
+        if (p.y < 410. || distant) {
+          color = paint(color, cloud(farBank, p, drift.x, ${crop(far)}, dx, dy));
+          color = paint(color, cloud(middleBank, p, drift.y, ${crop(high)}, dx, dy));
+          color = paint(color, cloud(nearBank, p, drift.z, ${crop(near)}, dx, dy));
+        }
+        float wind = sin(time * 3.3 - p.x / 39.) + .38 * sin(time * 5. - p.x / 18.);
+        float tip = smoothstep(-20., 12., p.y - (19. + .225 * p.x));
+        vec2 field = vec2(p.x + 12. - 6. * wind * tip, p.y) / vec2(384., 150.);
+        vec2 fx = dFdx(field), fy = dFdy(field);
+        if (p.y < 150. || distant) color = paint(color, textureGrad(meadow, field, fx, fy));
+        if (p.y < 17.) {
+          vec2 size = vec2(360., 17.);
+          color = paint(color, textureGrad(taskbar, p / size, dx / size, dy / size));
+        }
+        gl_FragColor = vec4(color, 1.);
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+  face.needsUpdate = true
+  return displayClock.invalidate
+}
+
+export async function displays(clock) {
+  const avatar = new Image()
+  avatar.src = import.meta.env.BASE_URL + 'avatar.webp'
+  const ready = Promise.allSettled([
+    imageReady(avatar),
+    fontReady('700 40px "IBM Plex Mono"',document.fonts),
+    fontReady('500 24px "IBM Plex Mono"',document.fonts),
+    fontReady('400 25px Silkscreen',document.fonts),
+  ])
+  // Start the other material requests before painting. Neither a slow
+  // avatar nor a webfont request should hold up an apartment load.
+  await Promise.resolve()
+  const time = { value: 0 }
+  const face = new THREE.ShaderMaterial()
+  let refreshClock
+  // The secondary monitor may never be submitted on a narrow screen or
+  // in portrait. Defer cloud painting and pixel readbacks until
+  // its first real draw. wallpaper installs the regular minute handler.
+  face.onBeforeRender = () => {
+    refreshClock = wallpaper(clock, face, time)
+  }
+  const main = texture(648, 270, () => {})
+  let complete = false, dirty = true
+  ready.then(() => {
+    complete = dirty = true
+    refreshClock?.()
+  })
+  return {
+    main, portrait: face,
+    bindMain(material) {
+      material.onBeforeRender = () => {
+        if (!dirty) return
+        portrait(complete && avatar.naturalWidth ? avatar : null, main)
+        dirty = false
+      }
+    },
+    update(seconds) { time.value = seconds },
+  }
+}

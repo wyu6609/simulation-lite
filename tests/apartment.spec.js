@@ -1,0 +1,854 @@
+import { test, expect } from './site.js'
+
+const destination = 'https://www.yuwilliam.com/'
+const projectsURL = new URL('/projects', destination).href
+const live = process.env.SIMULATION_URL
+const errors = new WeakMap()
+const ready = { timeout: 25_000 }
+
+test.beforeEach(async ({ page, context }) => {
+  errors.set(page, [])
+  page.on('pageerror', (e) => errors.get(page).push(e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.get(page).push(m.text())
+  })
+  page.on('response', (r) => {
+    if (r.status() >= 400) errors.get(page).push(r.status() + ' ' + r.url())
+  })
+  // Record the cursor click even when a slow renderer finishes the
+  // intro before the test can inspect the first frame.
+  await page.addInitScript(() => {
+    localStorage.setItem("simulation-lite:intro:v1","seen")
+    window.cursorClicks = 0
+    document.addEventListener('animationstart', event => {
+      if (event.target.id === 'screenCursor' && event.animationName === 'click-flash') window.cursorClicks++
+    })
+  })
+  // Exercise a real cross-origin browsing context without a network dependency in CI.
+  if (!live) {
+    await context.route('https://api.open-meteo.com/**', (route) =>
+      route.fulfill({ json: { current: { weather_code: 71, temperature_2m: 29, cloud_cover: 92 } } }),
+    )
+    await context.route('https://www.yuwilliam.com/**', (route) => {
+      const url = route.request().url()
+      if (url !== destination && url !== projectsURL) return route.fulfill({ status: 404 })
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><link rel="icon" href="data:,"><style>
+          body { margin: 0; min-height: 200vh; font: 24px system-ui; text-align: center }
+          nav { padding: 24px }
+        </style><nav><a href="/projects">Projects</a></nav>
+        <h1>${url === projectsURL ? 'Projects' : 'William Yu'}</h1>
+        ${url === projectsURL ? '<input type="search" aria-label="Search projects">' : ''}`,
+      })
+    })
+  }
+  await page.goto(live || './', { waitUntil: 'domcontentloaded' })
+  await expect(page.locator('#controls')).toBeVisible({ timeout: 25_000 })
+  await expect(page.locator('#portfolio')).toHaveAttribute('href', destination)
+  await expect(page.locator('#portfolio')).toHaveAttribute('target', '_blank')
+  await expect(page.locator('#view')).toBeVisible()
+})
+
+test.afterEach(async ({ page }) => {
+  expect(errors.get(page)).toEqual([])
+})
+
+async function opensSite(page) {
+  const [site] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 30_000 }),
+    page.locator('#portfolio').click(),
+  ])
+  await expect(site).toHaveURL(destination, ready)
+  await expect(site.getByRole('heading', { name: /William Yu/ })).toBeVisible(ready)
+  await site.close()
+}
+
+async function waitForMonitor(page) {
+  await expect(page.locator('#monitor')).toBeVisible(ready)
+  await expect(page.locator('#monitor')).toHaveClass(/\bonline\b/, ready)
+  await expect(page.locator('#screenCursor')).toBeHidden(ready)
+  await expect(page.locator('#monitor #desktopSite')).toBeInViewport(ready)
+}
+
+// Browser automation can misplace clicks inside perspective-transformed iframes.
+// Project the real in-frame link center through the same CSS transform as the browser.
+async function projectsPoint(page, mobile = false) {
+  const name = live && mobile ? /View projects/i : 'Projects'
+  const link = page.frameLocator('#desktopSite').getByRole('link', { name, exact: true }).first()
+  await expect(link).toBeVisible(ready)
+  const center = await link.evaluate((node) => {
+    const r = node.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })
+  return page.locator('#monitor').evaluate((node, { x, y }) => {
+    const matrix = new DOMMatrix(getComputedStyle(node).transform)
+    const point = matrix.transformPoint({ x, y })
+    return { x: node.offsetLeft + point.x / point.w, y: node.offsetTop + point.y / point.w }
+  }, center)
+}
+
+// Read just the center patch at the next draw. A changing camera should replace
+// the pixels there, independent of the title, HUD, blinking cats and water.
+async function patch(page, average = false) {
+  return page.evaluate(
+    (average) =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => {
+          const canvas = document.querySelector('#view')
+          const gl = canvas.getContext('webgl2')
+          const w = average ? Math.round(16 * canvas.width / innerWidth) || 1 : 3,
+            h = average ? w : 1,
+            pixels = new Uint8Array(w * h * 4)
+          gl.readPixels(
+            Math.floor(canvas.width / 2),
+            Math.floor(canvas.height / 2),
+            w,
+            h,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            pixels,
+          )
+          if (!average) return resolve([...pixels])
+          // Compare the same CSS area at every adaptive buffer size. Three
+          // neighboring texels can straddle a grid line at a lower resolution.
+          const rgba = [0, 0, 0, 0]
+          for (let i = 0; i < pixels.length; i++) rgba[i % 4] += pixels[i]
+          resolve(rgba.map(sum => sum / (w * h)))
+        }),
+      ),
+    average,
+  )
+}
+
+async function firstInputAtDesk(page, input) {
+  await waitForMonitor(page)
+  // Don't use page.evaluate before the gesture. It may give the page
+  // user activation, masking a missing input listener.
+  const [city] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/audio/city.mp3'), ready),
+    input(),
+  ])
+  expect(city.ok()).toBe(true)
+  await expect(page.locator('#pose')).toContainText('Stand up')
+}
+
+test('mouse movement prepares the apartment audio before standing up', async ({ page }) => {
+  await firstInputAtDesk(page, () => page.mouse.move(225, 170))
+})
+
+test('the monitor browses projects and keeps its page through zoom and walking', async ({ page }) => {
+  // The full multi-step journey uses software-rendered WebGL on CI. Keep
+  // all per-action assertions intact, with the same overall budget as live.
+  test.setTimeout(120_000)
+  await expect(page.locator('#pose')).toContainText('Stand up')
+  await waitForMonitor(page)
+  expect(await page.evaluate(() => window.cursorClicks)).toBe(1)
+  const frame = page.locator('#desktopSite')
+  const site = await (await frame.elementHandle()).contentFrame()
+  await expect(site.getByRole('heading', { name: /William Yu/ })).toBeVisible(ready)
+  expect(site.url()).toBe(destination)
+  await expect(frame).toHaveCSS('pointer-events', 'auto')
+  const { x, y } = await projectsPoint(page)
+  await page.mouse.click(x, y)
+  await expect.poll(() => new URL(site.url()).pathname, ready).toMatch(/^\/projects\/?$/)
+  expect(page.context().pages()).toHaveLength(1)
+  if (!live) {
+    await expect(site.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await page.mouse.wheel(0, 400)
+    await expect.poll(() => site.evaluate(() => window.scrollY), ready).toBeGreaterThan(0)
+  }
+  const zoom = page.locator('#zoom')
+  const width = (await frame.boundingBox()).width
+  await zoom.click()
+  await expect(zoom).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await frame.boundingBox())?.width, ready).toBeGreaterThan(width)
+  await page.keyboard.press('f')
+  await expect(zoom).toHaveAttribute('aria-pressed', 'true')
+  await zoom.click()
+  await expect(zoom).toHaveAttribute('aria-pressed', 'false')
+  if (!live) {
+    await site.evaluate(() => {
+      window.stands = 0
+      window.addEventListener('message', e => {
+        if (e.source === parent && e.data === 'simulation:stand') window.stands++
+      })
+    })
+  }
+  await page.locator('#pose').click()
+  await expect(page.locator('#pose')).toContainText('Desk View')
+  await expect(page.locator('#monitor')).toBeHidden(ready)
+  await expect(zoom).toBeHidden()
+  await page.locator('#pose').click()
+  // The desktop intro must not restart over a visitor's open project.
+  expect(await page.locator('#screenCursor').isHidden()).toBe(true)
+  expect(await page.evaluate(() => window.cursorClicks)).toBe(1)
+  expect(await frame.evaluate((node) => node.inert)).toBe(false)
+  await waitForMonitor(page)
+  expect(site.isDetached()).toBe(false)
+  expect(new URL(site.url()).pathname).toMatch(/^\/projects\/?$/)
+  if (!live) {
+    expect(await site.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    expect(await site.evaluate(() => window.stands)).toBe(1)
+  }
+})
+
+test('the direct portfolio link opens a separate tab while walking', async ({ page }) => {
+  await page.keyboard.press('f')
+  await expect(page.locator('#pose')).toContainText('Desk View')
+  await opensSite(page)
+})
+
+test('only the portfolio origin receives location access on the monitor', async ({ page, context }) => {
+  await waitForMonitor(page)
+  const frame = page.locator('#desktopSite')
+  const site = await (await frame.elementHandle()).contentFrame()
+  const policy = await frame.evaluate((node) => ({
+    portfolio: node.featurePolicy.allowsFeature('geolocation', 'https://www.yuwilliam.com'),
+    other: node.featurePolicy.allowsFeature('geolocation', 'https://example.org'),
+  }))
+  expect(policy).toEqual({ portfolio: true, other: false })
+  await context.setGeolocation({ latitude: 51.5054, longitude: -0.1276 })
+  await context.grantPermissions(['geolocation'])
+  const position = await site.evaluate(() => new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve([coords.latitude, coords.longitude]),
+      (error) => reject(new Error(error.message)),
+      { timeout: 5000 },
+    )
+  }))
+  expect(position).toEqual([51.5054, -0.1276])
+})
+
+test('keyboard movement and drag change the scene, and sitting restores the desk', async ({ page }) => {
+  test.setTimeout(120_000)
+  await waitForMonitor(page)
+  await page.locator('#help').click()
+  await expect(page.locator('#manual')).toBeVisible()
+  await expect(page.locator('#manual dl kbd').first()).toBeVisible()
+  await expect(page.locator('#manual dl kbd').filter({hasText: /^F$/})).toHaveCount(1)
+  await expect(page.locator('#manual dl')).toContainText('Read or enlarge portfolio')
+  expect(await page.locator('#manual dl').evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+  await expect(page.locator('#manual dl .touch').first()).toBeHidden()
+  await expect(page.getByRole('checkbox', { name: 'Reduce motion' })).toHaveCount(0)
+  await expect(page.locator('#sound')).toBeChecked()
+  // A software renderer can drop from bloom to direct rendering during
+  // the walk. Compare the same lighting pipeline at both camera poses.
+  await page.locator('#quality').selectOption('medium')
+  await page.keyboard.press('Escape')
+  const home = await patch(page, true)
+  const screen = page.locator('#monitor')
+  const framing = await screen.evaluate((node) => node.style.transform)
+  expect(framing).toBeTruthy()
+  expect(home[3]).toBe(255)
+  const pose = page.locator('#pose')
+  await page.keyboard.press('g')
+  await expect(pose).toHaveAccessibleName('Stand up')
+  await expect(pose).toHaveAttribute('aria-keyshortcuts', 'F')
+  await expect(pose.locator('kbd')).toHaveText('F')
+  await page.keyboard.press('f')
+  await expect(page.locator('#move')).toBeVisible()
+  await expect(pose).toHaveAttribute('aria-keyshortcuts', 'G')
+  await expect(pose.locator('kbd')).toHaveText('G')
+  expect(await patch(page, true)).not.toEqual(home)
+  const stand = await patch(page)
+  await page.keyboard.down('w')
+  try {
+    await expect.poll(() => patch(page), { timeout: 8000 }).not.toEqual(stand)
+  } finally {
+    await page.keyboard.up('w')
+  }
+  const walk = await patch(page)
+  await page.mouse.move(420, 325)
+  await page.mouse.down()
+  await page.mouse.move(815, 415, { steps: 5 })
+  await page.mouse.up()
+  expect(await patch(page)).not.toEqual(walk)
+  await page.keyboard.press('g')
+  await expect(page.locator('#move')).toBeHidden()
+  await expect(pose).toHaveAttribute('aria-keyshortcuts', 'F')
+  // Adaptive resolution can change subpixel texture samples by a shade.
+  // The physical camera projection and the interactive panel must match exactly.
+  await expect(screen).toBeVisible(ready)
+  await expect.poll(() => screen.evaluate((node) => node.style.transform)).toBe(framing)
+  const restored = await patch(page, true)
+  expect(Math.max(...restored.map((value, i) => Math.abs(value - home[i])))).toBeLessThanOrEqual(2)
+})
+
+test('cat and monitor have separate interaction targets, dragging the screen opens no new tab', async ({
+  page,
+}) => {
+  await waitForMonitor(page)
+  // Both the sleeping and watchful tabbies are within reach from the desk.
+  for (const [x, y] of [
+    [1040, 260],
+    [1005, 455],
+  ]) {
+    await page.mouse.move(880, 350)
+    await expect(page.locator('#view')).not.toHaveClass(/action/)
+    await page.mouse.move(x, y)
+    await expect(page.locator('#view')).toHaveClass(/action/)
+    await page.mouse.click(x, y)
+  }
+  await page.mouse.move(550, 370)
+  await page.mouse.down()
+  await page.mouse.move(290, 300, { steps: 4 })
+  await page.mouse.up()
+  await page.keyboard.press('r')
+  expect(page.context().pages()).toHaveLength(1)
+  await expect(page.locator('#portfolio')).toBeVisible()
+})
+
+async function useFurniture(page, mobile, action, yaw) {
+  const sit = page.locator('#rest')
+  const pose = page.locator('#pose')
+  const move = page.locator(mobile ? '#joy' : '#move')
+  const press = (button, key) => mobile ? button.tap() : page.keyboard.press(key)
+  // The sound mixer plays a UI click for each button click in capture phase.
+  await page.evaluate(() => {
+    window.seatClicks = 0
+    document.addEventListener('click', event => {
+      if (event.target.closest('#pose, #rest')) window.seatClicks++
+    }, true)
+  })
+  await expect(sit).toBeHidden()
+  await press(pose, 'f')
+  await expect(move).toBeVisible()
+  // Aim from the desk either along the sofa aisle or through the bedroom
+  // doorway. Both routes end at the furniture, even on slow CI renderers.
+  await page.keyboard.press('r')
+  const { width, height } = page.viewportSize()
+  const start = width * (yaw > 0 ? 0.85 : 0.1)
+  await page.mouse.move(start, height / 2)
+  await page.mouse.down()
+  await page.mouse.move(start - Math.max(590, width) * yaw / 3.8, height / 2)
+  await page.mouse.up()
+  await page.keyboard.down('w')
+  try {
+    // The door prompt can appear on the way to the bed.
+    await expect(sit.filter({ hasText: action })).toBeVisible(ready)
+  } finally {
+    await page.keyboard.up('w')
+  }
+  // A remark starts when the player settles. If controls accidentally skip
+  // the whole animation, it will already be visible on the first frame.
+  await sit.evaluate((button, mobile) => {
+    const target = mobile ? button : window
+    target.addEventListener(mobile ? 'click' : 'keydown', () => {
+      window.firstSeatFrame = new Promise(resolve => requestAnimationFrame(() => {
+        resolve(document.querySelector('#remark').hidden)
+      }))
+    }, { once: true })
+  }, mobile)
+  await press(sit, 'f')
+  expect(await page.evaluate(() => window.firstSeatFrame)).toBe(true)
+  await expect(pose).toContainText(action === 'Lie in bed' ? 'Get up' : 'Stand up')
+  await expect(sit).toBeHidden()
+  await expect(move).toBeHidden()
+  await expect(page.locator('#monitor')).toBeHidden()
+  if (mobile) await page.setViewportSize({ width: height, height: width })
+  await expect(page.locator('#remark')).toBeVisible(ready)
+  await page.keyboard.press('g')
+  await expect(pose).toHaveAttribute('aria-keyshortcuts', 'F')
+  await expect(move).toBeHidden()
+  await press(pose, 'f')
+  await expect(move).toBeVisible()
+  await expect(page.locator('#remark')).toBeVisible()
+  await expect(pose).toContainText('Desk View')
+  await expect(pose).toHaveAttribute('aria-keyshortcuts', 'G')
+  expect(await page.evaluate(() => window.seatClicks)).toBe(mobile ? 3 : 0)
+  await press(pose, 'g')
+  await waitForMonitor(page)
+}
+
+async function useDeskChair(page, mobile) {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await waitForMonitor(page)
+  const pose = page.locator('#pose')
+  const chair = page.getByRole('button', { name:'Sit at desk' })
+  const move = page.locator(mobile ? '#joy' : '#move')
+  const press = button => mobile ? button.tap() : page.keyboard.press('f')
+  await press(pose)
+  await expect(pose).toHaveAccessibleName('Desk View')
+  await expect(chair).toBeHidden()
+  await page.keyboard.press('r')
+  const { width, height } = page.viewportSize()
+  const x = width * 0.8
+  await page.mouse.move(x, height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x - Math.max(590, width) * 0.92 / 3.8, height / 2)
+  await page.mouse.up()
+  await expect(chair).toBeInViewport(ready)
+  await expect(chair).toHaveAttribute('aria-keyshortcuts','F')
+  await expect(page.locator('#phone')).toBeHidden()
+  await page.keyboard.press('e')
+  await expect(page.locator('#phone')).toHaveAttribute('aria-pressed','false')
+  await expect(pose).toBeHidden()
+  await expect(move).toBeVisible()
+  if (mobile) await expect(page.locator('#fullscreen')).toBeInViewport()
+
+  for (const key of ['s','w']) {
+    await page.keyboard.down(key)
+    try {
+      await expect(key === 's' ? pose : chair).toBeVisible(ready)
+      await expect(key === 's' ? chair : pose).toBeHidden()
+      await expect(page.locator('#phone')).toBeVisible({visible:key === 's'})
+    } finally {
+      await page.keyboard.up(key)
+    }
+  }
+  await press(chair)
+  await expect(chair).toBeHidden()
+  await expect(pose).toBeVisible()
+  await expect(pose).toHaveAccessibleName('Stand up')
+  await expect(move).toBeHidden()
+  // Leave mid-sentence, before a slow audio request or later cue can finish.
+  const caption = page.locator('#remark')
+  await expect(caption).toBeVisible()
+  await press(pose)
+  await expect(move).toBeVisible()
+  await expect(caption).toBeHidden({ timeout: 1000 })
+  await expect(caption).toHaveText('')
+  await page.keyboard.press('g')
+  await expect(caption).toBeVisible()
+  await waitForMonitor(page)
+}
+
+test('the desk chair replaces Desk View nearby and F opens the monitor', async ({ page }) => {
+  await useDeskChair(page, false)
+})
+
+test('F sits on the couch and stands back up, G returns to the desk', async ({ page }) => {
+  await useFurniture(page, false, 'Sit on couch', Math.PI / 2)
+})
+
+test.describe('touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('the first tap inside the live monitor starts the apartment audio', async ({ page }) => {
+    const { width, height } = page.viewportSize()
+    await firstInputAtDesk(page, () => page.touchscreen.tap(width / 2, height / 2))
+  })
+  test('the phone reader suspends WebGL in both orientations and resumes at the desk', async ({ page }) => {
+    await waitForMonitor(page)
+    const reader = page.locator('#zoom')
+    const view = page.locator('#view')
+    // Three clears its target on every render, including offscreen reflections.
+    const passes = await view.evaluateHandle(canvas => {
+      let count = 0
+      const gl = canvas.getContext('webgl2')
+      const clear = gl.clear
+      gl.clear = function (mask) {
+        count++
+        return clear.call(this, mask)
+      }
+      return () => count
+    })
+    const count = () => passes.evaluate(read => read())
+    await expect.poll(count).toBeGreaterThan(0)
+    await reader.tap()
+    await expect(reader).toHaveAttribute('aria-pressed', 'true')
+    const paused = await count()
+    for (const [width, height] of [[390, 844], [844, 390]]) {
+      await page.setViewportSize({ width, height })
+      // Wait for a weather tick rather than relying on a fixed sleep.
+      const before = await page.locator('#localTime').evaluate(node => {
+        const now = Date.now
+        Date.now = () => now() + 120_000
+        return node.textContent
+      })
+      await expect(page.locator('#localTime')).not.toHaveText(before)
+      expect(await count()).toBe(paused)
+    }
+    await reader.tap()
+    await expect.poll(count).toBeGreaterThan(paused)
+    await expect.poll(() => view.evaluate(canvas => canvas.width / canvas.height)).toBeCloseTo(844 / 390, 2)
+    await waitForMonitor(page)
+    await passes.dispose()
+  })
+  test('read projects at phone width and resume a search after rotating and returning', async ({ page }) => {
+    const reader = page.locator('#zoom')
+    const frame = page.locator('#desktopSite')
+    const site = page.frameLocator('#desktopSite')
+    const dimensions = () => frame.evaluate((el) => [el.clientWidth, el.clientHeight])
+    await expect(reader).toHaveAccessibleName('Read portfolio')
+    await reader.tap()
+    await expect(reader).toHaveAccessibleName('Back to desk')
+    await expect(page.locator('#pose')).toBeHidden()
+    await expect(page.locator('#monitor')).toHaveClass(/online/, ready)
+    await expect.poll(dimensions).toEqual([390, 796])
+    await site.getByRole('link', { name: live ? 'View projects' : 'Projects', exact: true }).first().tap()
+    const search = site.getByRole('searchbox', { name: 'Search projects' })
+    await search.fill('pearl')
+    for (const [width, height] of [[320, 568], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      await expect.poll(dimensions).toEqual([width, height - 48])
+      const [back, link, full] = await Promise.all(
+        [reader, page.locator('#portfolio'), page.locator('#fullscreen')].map((el) => el.boundingBox()),
+      )
+      expect(back.x + back.width).toBeLessThanOrEqual(link.x)
+      expect(link.x + link.width).toBeLessThanOrEqual(full.x)
+      expect(full.x + full.width).toBeLessThanOrEqual(width)
+      await expect(search).toHaveValue('pearl')
+    }
+    await reader.tap()
+    await expect.poll(dimensions).toEqual([1440, 600])
+    await page.locator('#pose').tap()
+    await expect(page.locator('#joy')).toBeVisible()
+    await page.locator('#pose').tap()
+    await expect(reader).toHaveAccessibleName('Read portfolio')
+    await reader.tap()
+    await expect(search).toHaveValue('pearl')
+    await page.keyboard.press('Escape')
+    await expect(reader).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('#view')).toBeFocused()
+  })
+  test('tap the desk chair prompt to return to the monitor', async ({ page }) => {
+    await useDeskChair(page, true)
+  })
+  test('tap to sit on the couch, rotate, stand and return to the desk', async ({ page }) => {
+    await useFurniture(page, true, 'Sit on couch', Math.PI / 2)
+  })
+  test('walk through the pocket door, lie in bed and get up in landscape', async ({ page }) => {
+    await useFurniture(page, true, 'Lie in bed', -1.805)
+  })
+  test('phone switches graphics tiers and shows frame and memory telemetry', async ({ page }) => {
+    await waitForMonitor(page)
+    await page.locator('#help').tap()
+    await expect(page.locator('#quality')).toBeInViewport()
+    await expect(page.locator('#quality option')).toHaveText(['Auto (Recommended)','Ultra-low (Speed)','Low (Performance)','Medium (Balanced)','High (Ultra quality)'])
+    await expect(page.locator('#qualityHint')).not.toBeEmpty()
+    const safe = page.getByRole('checkbox', { name: 'Low-Spec Safe Mode' })
+    const quality = page.locator('#quality')
+    await expect(quality).toHaveValue('auto')
+    await safe.check()
+    await expect(quality).toHaveValue('ultra-low')
+    await page.locator('#showPerformance').check()
+    const stats = page.locator('#performance')
+    await expect(stats).toContainText('Tier 0 · ultra-low · Manual',ready)
+    await expect(stats).toContainText('p95')
+    await expect(stats).toContainText('DPR')
+    await expect(stats).toContainText('textures')
+    await expect(stats).toContainText('Post  0.0 MiB')
+    await expect.poll(async () => (await patch(page, true))[3], ready).toBe(255)
+    await safe.uncheck()
+    await expect(quality).toHaveValue('auto')
+    await expect(stats).toContainText('Auto',ready)
+    await quality.selectOption('low')
+    await safe.check()
+    await expect(quality).toHaveValue('ultra-low')
+    await safe.uncheck()
+    await expect(quality).toHaveValue('low')
+    await expect(stats).toContainText('Tier 1 · low · Manual', ready)
+    await page.locator('#showPerformance').uncheck()
+    await expect(stats).toHaveCount(0)
+    await page.getByRole('button', { name: 'Close controls' }).tap()
+  })
+  test('phone can use the monitor, stand, walk with a joystick and sit', async ({ page }) => {
+    test.setTimeout(120_000)
+    const logo = await page.locator('.identity').boundingBox()
+    const link = await page.locator('#portfolio').boundingBox()
+    expect(logo.x + logo.width).toBeLessThan(link.x)
+    await waitForMonitor(page)
+    expect(await page.evaluate(() => window.cursorClicks)).toBe(1)
+    const panel = await page.locator('#monitor').boundingBox()
+    expect(panel.width / page.viewportSize().width).toBeGreaterThan(0.88)
+    expect(panel.width / page.viewportSize().width).toBeLessThan(0.96)
+    expect(panel.height / page.viewportSize().height).toBeLessThan(0.2)
+    expect(panel.width / panel.height).toBeCloseTo(2.4, 0)
+    expect(panel.x).toBeGreaterThan(0)
+    expect(panel.x + panel.width).toBeLessThan(page.viewportSize().width)
+    const site = await (await page.locator('#desktopSite').elementHandle()).contentFrame()
+    await expect(site.getByRole('heading', { name: /William Yu/ })).toBeVisible(ready)
+    expect(await site.evaluate(() => [innerWidth, innerHeight])).toEqual([1440, 600])
+    const point = await projectsPoint(page, true)
+    await page.touchscreen.tap(point.x, point.y)
+    await expect.poll(() => new URL(site.url()).pathname, ready).toMatch(/^\/projects\/?$/)
+    if (!live) {
+      await expect(page.frameLocator('#desktopSite').getByRole('heading', { name: 'Projects' })).toBeVisible(
+        ready,
+      )
+    }
+    await page.locator('#zoom').tap()
+    await expect(page.locator('#zoom')).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('#zoom').tap()
+    await expect(page.locator('#zoom')).toHaveAttribute('aria-pressed', 'false')
+    await page.locator('#help').tap()
+    await expect(page.locator('#manual dl kbd').first()).toBeHidden()
+    await expect(page.locator('#manual dl .touch').first()).toBeVisible()
+    expect(await page.locator('#manual').evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+    await expect(page.getByRole('checkbox', { name: 'Reduce motion' })).toHaveCount(0)
+    await expect(page.locator('#sensitivity')).toBeVisible()
+    await page.getByRole('button', { name: 'Close controls' }).tap()
+    await page.locator('#pose').tap()
+    await expect(page.locator('#joy')).toBeVisible()
+    await expect(page.locator('#pose')).toContainText('Desk View')
+    await expect(page.locator('#monitor')).toBeHidden(ready)
+    const joy = await page.locator('#joy').boundingBox()
+    // A turn can leave the center pixels on identical upholstery. Measure
+    // the rendered camera's heading, independent of movement and lighting.
+    const heading = await page.evaluateHandle(() => {
+      const gl = document.querySelector('#view').getContext('webgl2')
+      // The largest indexed draws here are the world-aligned shell and
+      // desk. Their model-view matrices track the camera with unlit materials.
+      const draw = gl.drawElements, clear = gl.clear
+      let largest = 0, angle
+      // The desk leaves the frustum partway through the turn.
+      gl.clear = function (mask) {
+        largest = 0
+        return clear.call(this, mask)
+      }
+      gl.drawElements = function (mode, count, type, offset) {
+        if (count >= largest) {
+          const program = gl.getParameter(gl.CURRENT_PROGRAM)
+          const matrix = gl.getUniformLocation(program, 'modelViewMatrix')
+          if (matrix) {
+            const view = gl.getUniform(program, matrix)
+            angle = Math.atan2(-view[8], view[0])
+            largest = count
+          }
+        }
+        return draw.call(this, mode, count, type, offset)
+      }
+      return () => angle
+    })
+    const yaw = () => heading.evaluate(read => read())
+    // The joystick becomes visible before the desk exit finishes. Start
+    // the movement check at the settled portrait heading.
+    await expect.poll(yaw, ready).toBeCloseTo(1.63, 2)
+    const thumbCenter = async () => {
+      const thumb = await page.locator('#joy span').boundingBox()
+      return { x: thumb.x + thumb.width / 2, y: thumb.y + thumb.height / 2 }
+    }
+    const before = await patch(page)
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const x = joy.x + joy.width / 2,
+      y = joy.y + joy.height / 2
+    const stick = { id: 1, x, y }
+    const look = { id: 2, x: 310, y: 390 }
+    await touch('touchStart', [stick, look])
+    try {
+      stick.y -= 35
+      await touch('touchMove', [stick, look])
+      await expect.poll(() => patch(page), { timeout: 8000 }).not.toEqual(before)
+      // Keep the joystick finger down but centered to isolate the camera drag.
+      stick.y = y
+      await touch('touchMove', [stick, look])
+      const walked = await yaw()
+      // Another fingertip losing capture must not cancel either active touch.
+      await page.evaluate(() => {
+        for (const id of ['view', 'joy']) {
+          document.getElementById(id).dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 998 }))
+        }
+      })
+      look.x -= 125
+      await touch('touchMove', [stick, look])
+      await expect.poll(yaw, { timeout: 8000 }).toBeGreaterThan(walked + 0.5)
+      const turned = await yaw()
+      // The second finger can still turn while the joystick is deflected.
+      stick.y -= 35
+      look.x += 105
+      look.y -= 45
+      await touch('touchMove', [stick, look])
+      // CDP can acknowledge a touch before the compositor dispatches it.
+      await expect.poll(async () => (await thumbCenter()).y).toBeLessThan(y - 15)
+      await expect.poll(yaw, { timeout: 8000 }).toBeLessThan(turned - 0.5)
+    } finally {
+      await touch('touchEnd')
+      await heading.dispose()
+    }
+    await expect.poll(async () => (await thumbCenter()).x).toBeCloseTo(x, 0)
+    await expect.poll(async () => (await thumbCenter()).y).toBeCloseTo(y, 0)
+    // The two joystick movements can end beside the chair. Only one
+    // desk action should be available at the final camera position.
+    await page.getByRole('button', { name: /^(Desk View|Sit at desk)$/ }).tap()
+    await expect(page.locator('#joy')).toBeHidden()
+    await waitForMonitor(page)
+    await expect
+      .poll(async () => (await page.locator('#monitor').boundingBox()).height)
+      .toBeCloseTo(panel.height, 0)
+    await expect(page.locator('#portfolio')).toBeVisible()
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(page.locator('#pose')).toBeInViewport()
+    await expect(page.locator('#portfolio')).toBeInViewport()
+    await expect
+      .poll(async () => (await page.locator('#monitor').boundingBox()).width, ready)
+      .toBeGreaterThan(360)
+    expect((await page.locator('#monitor').boundingBox()).width).toBeLessThan(415)
+    expect(await site.evaluate(() => [innerWidth, innerHeight])).toEqual([1440, 600])
+    expect(site.isDetached()).toBe(false)
+    expect(new URL(site.url()).pathname).toMatch(/^\/projects\/?$/)
+    if (!live) {
+      await site.goto(destination)
+      const rotated = await projectsPoint(page)
+      await page.touchscreen.tap(rotated.x, rotated.y)
+      await expect(site.getByRole('heading', { name: 'Projects' })).toBeVisible(ready)
+    }
+  })
+})
+
+async function carryNinja(page, mobile) {
+  const pose = page.locator('#pose')
+  const pickup = page.locator('#rest')
+  const drop = page.locator('#putDown')
+  const monitor = page.locator('#monitor')
+  const press = (button, key) => mobile ? button.tap() : page.keyboard.press(key)
+  await waitForMonitor(page)
+  await press(pose, 'f')
+  await expect(page.locator(mobile ? '#joy' : '#move')).toBeVisible()
+  await page.keyboard.press('r')
+  await expect(pickup).toHaveText(/Pick up Ninja/, ready)
+  await expect(pickup).toBeVisible(ready)
+  await press(pickup, 'f')
+  await expect(drop).toBeInViewport()
+  await expect(pickup).toBeHidden()
+  await expect(pose).toBeHidden()
+  await expect(drop).toBeEnabled(ready)
+  // Test G after the lift completes, when camera controls are active.
+  await page.keyboard.press('g')
+  await expect(pose).toBeHidden()
+  await expect(monitor).toBeHidden()
+
+  // Face the clear floor to the right of the desk.
+  const { width, height } = page.viewportSize()
+  const x = width * 0.1, y = height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + Math.max(590, width) * 1.85 / 3.8, y)
+  await page.mouse.up()
+  await expect(drop).toContainText('Put down')
+  await expect(drop).toBeEnabled(ready)
+  await press(drop, 'f')
+  await expect(drop).toBeHidden(ready)
+  await expect(pose).toBeVisible()
+  await expect(pose).toContainText('Desk View')
+  // A second interaction must not activate the restored desk control,
+  // even after its brief double-tap guard has expired.
+  await expect(pose).toBeEnabled(ready)
+  await page.keyboard.press('f')
+  await expect(monitor).toBeHidden()
+  await expect(pose).toContainText('Desk View')
+  await expect(drop).toBeHidden()
+}
+
+test('F picks up Ninja and puts her down without entering Desk View', async ({ page }) => {
+  await carryNinja(page, false)
+})
+
+test.describe('carrying on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('tap to pick up Ninja and use the separate Put down button', async ({ page }) => {
+    await carryNinja(page, true)
+  })
+})
+
+test.describe('high-density touch layouts', () => {
+  test.use({
+    viewport: { width: 320, height: 568 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 3,
+    reducedMotion: 'reduce',
+  })
+  test('the desk and walking controls fit phones and tablets in both orientations', async ({ page }) => {
+    test.setTimeout(120_000)
+    await waitForMonitor(page)
+    expect(await page.evaluate(() => window.cursorClicks)).toBe(0)
+    await expect(page.locator('#monitor')).toHaveClass(/\bonline\b/, ready)
+    const sizes = [
+      [320, 568],
+      [360, 800],
+      [375, 667],
+      [390, 844],
+      [430, 932],
+      [412, 740],
+      [568, 320],
+      [667, 375],
+      [844, 300], // With landscape browser controls visible.
+      [844, 390],
+      [932, 430],
+      [768, 1024],
+      [1024, 768],
+    ]
+    // Keep one WebGL context and one live iframe. Turn around at the last size
+    // so testing the walking layout costs just one change of pose.
+    for (const walking of [false, true]) {
+      if (walking) {
+        await page.locator('#pose').tap()
+        await expect(page.locator('#joy')).toBeVisible()
+        await expect(page.locator('#monitor')).toBeHidden()
+      }
+      for (const [width, height] of walking ? [...sizes].reverse() : sizes) {
+        await page.setViewportSize({ width, height })
+        const issues = await page.evaluate(
+          async ({ width, height, walking }) => {
+            // Let resize and the next Three.js projection finish, then sample all geometry at once.
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const issues = []
+            const canvas = document.querySelector('#view')
+            if (innerWidth !== width || innerHeight !== height || devicePixelRatio !== 3)
+              issues.push('unexpected viewport or pixel ratio')
+            if (canvas.clientWidth !== width || canvas.clientHeight !== height)
+              issues.push('canvas does not fill the viewport')
+            const targets = [
+              '.identity',
+              '#portfolio',
+              '#pose',
+              '#phone',
+              '#fullscreen',
+              '#help',
+              ...(walking ? ['#joy'] : ['#zoom', '#monitor']),
+            ]
+            const boxes = []
+            for (const selector of targets) {
+              const node = document.querySelector(selector)
+              const rect = node.getBoundingClientRect()
+              const { left, top, right, bottom } = rect
+              if (
+                !rect.width ||
+                !rect.height ||
+                left < -1 ||
+                top < -1 ||
+                right > width + 1 ||
+                bottom > height + 1
+              )
+                issues.push(selector + ' hidden or clipped')
+              const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+              if (selector !== '.identity' && !node.contains(hit)) issues.push(selector + ' cannot receive touch')
+              if (selector === '#monitor') {
+                // Allow for the curve and perspective while keeping all four edges visible.
+                const expectedWidth = Math.min(width * 0.93, height * 0.4 * 2.4)
+                if (
+                  Math.abs(rect.width - expectedWidth) > expectedWidth * 0.07 ||
+                  Math.abs(rect.width / rect.height - 2.4) > 0.12
+                )
+                  issues.push('unexpected framing of the ultrawide monitor')
+                const frame = node.querySelector('iframe')
+                if (frame.clientWidth !== 1440 || frame.clientHeight !== 600)
+                  issues.push('in-game website has lost its desktop layout')
+                for (const [x, y] of [
+                  [0.1, 0.08],
+                  [0.9, 0.08],
+                  [0.1, 0.92],
+                  [0.9, 0.92],
+                ]) {
+                  if (document.elementFromPoint(left + rect.width * x, top + rect.height * y) !== frame)
+                    issues.push('site is clipped or cannot receive taps')
+                }
+              }
+              for (const [name, other] of boxes) {
+                const dx = Math.min(right, other.right) - Math.max(left, other.left)
+                const dy = Math.min(bottom, other.bottom) - Math.max(top, other.top)
+                if (dx > 1 && dy > 1) issues.push(selector + ' overlaps ' + name)
+              }
+              boxes.push([selector, rect])
+            }
+            return issues
+          },
+          { width, height, walking },
+        )
+        expect(issues, `${width}x${height} ${walking ? 'walking' : 'seated'}`).toEqual([])
+      }
+    }
+  })
+})
