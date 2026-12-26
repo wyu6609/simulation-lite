@@ -5,6 +5,7 @@ import {introChoice} from './intro.js'
 import {startupSetting,startupRecovery} from './startupRecovery.js'
 import {watchContext} from './contextRecovery.js'
 import {disposeRooms} from './disposeRooms.js'
+import {freezeRoomTransforms} from './transformCache.js'
 import {createClock} from './clock.js'
 import {createFrameClock} from './frameClock.js'
 import {qualityMenu,adaptiveScale,bufferSize} from './renderTiers.js'
@@ -88,6 +89,11 @@ async function start(){
       {pocket,panel:find('Bathroom door'),label:'bathroom door'},
       {pocket:bedroomPocket,panel:find('Bedroom door'),label:'bedroom door'},
     ],obstacles:[...obstacles,...desk.obstacles,...refrigerator.obstacles]})
+  // Only the fixed apartment is frozen. Moving roots retain automatic
+  // matrix updates, including every child of the articulated rigs.
+  freezeRoomTransforms(scene,[desk.cushion,find('Bedroom desktop'),find('Tub slider'),
+    find('Bathroom door'),find('Bedroom door'),mirrors.cabinet.door,...refrigerator.doors,
+    ...pets.cats.map(cat=>cat.root),find('Player'),find('Companion')])
   const frames=createFrameClock(touch), scale=adaptiveScale()
   const overlay=document.querySelector('#showPerformance'), menu=document.querySelector('#manual')
   const compact=matchMedia('(max-width:1024px), (max-height:570px)')
@@ -138,7 +144,8 @@ async function start(){
 
   // Cull whole groups before Three walks the individual animated meshes.
   // Use conservative boxes, including the chair swing and both door sweeps.
-  const frustum=new T.Frustum(), matrix=new T.Matrix4()
+  const frustum=new T.Frustum(), matrix=new T.Matrix4(), lastView=new T.Matrix4()
+  let cullingReady=false, windowVisible=true
   const bounds=(x,y,z,w,h,d)=>new T.Box3().setFromCenterAndSize(new T.Vector3(x,y,z),new T.Vector3(w,h,d))
   const windows=bounds(2.975,1.425,0,12.75,2.85,.12)
   // The lounge geometry is merged into one draw, with an empty aisle in
@@ -162,7 +169,12 @@ async function start(){
     [find('Shoe closet'),bounds(2.18,1.43,10.12,1.05,2.86,1.94)],
     [refrigerator.root,bounds(-2.824,1.04,6.925,1.48,2.12,1.56)],
   ]
+  // Include the real geometry in the authored motion envelopes, so props
+  // added to a room cannot disappear at the edge of its original box.
+  const actual=new T.Box3()
+  for(const [node,box] of areas)box.union(actual.setFromObject(node))
   const roomColor=find('Apartment').material.color
+  let lastDark
   function draw(now){
     if(document.hidden || disposed || context.lost)return
     const covered=computer.zoomed && compact.matches
@@ -182,23 +194,31 @@ async function start(){
     camera.updateMatrixWorld()
     const eye=camera.position
     const nearBath=eye.x>4.87 && eye.z>4.3
-    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    for(const [node,box] of areas)node.visible=nearBath || frustum.intersectsBox(box)
-    lounge.visible=nearBath || frustum.intersectsBox(west) || frustum.intersectsBox(east)
-    const visible=frustum.intersectsBox(windows) && !nearBath
-    const outside=environment(time,dt,false,visible)
+    matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    if(!cullingReady || !lastView.equals(matrix)){
+      cullingReady=true
+      lastView.copy(matrix)
+      frustum.setFromProjectionMatrix(matrix)
+      // Static mirrors no longer require an uncullable bathroom scene.
+      for(const [node,box] of areas)node.visible=frustum.intersectsBox(box)
+      lounge.visible=frustum.intersectsBox(west) || frustum.intersectsBox(east)
+      windowVisible=frustum.intersectsBox(windows) && !nearBath
+    }
+    const outside=environment(time,dt,false,windowVisible)
     clock.update()
     const dark=outside.night+.42*outside.dusk
-    roomColor.setRGB(1-.19*dark,1-.25*dark,1-.17*dark)
-    sun.intensity=1.45-dark*.8
+    if(dark!==lastDark){
+      lastDark=dark
+      roomColor.setRGB(1-.19*dark,1-.25*dark,1-.17*dark)
+      sun.intensity=1.45-dark*.8
+    }
     sound.update(game.state,outside,now*.001,time)
     desk.update(time,game.state.inspectingPC)
     kitchen.userData.update(time)
     stationFlow(time,eye)
-    pets.update(time,dt,eye,true,false)
+    pets.update(time,dt,eye,true,false,frustum)
     companion(time,dt,false,eye)
-    const avatar=player(camera,game.state,time,dt,scene,!nearBath)
-    mirrors.update(renderer,camera,now,quality.tier)
+    const avatar=player(camera,game.state,time,dt,scene,true)
     if(avatar.visible && !game.state.walking && !game.state.transition){
       clothing??=deskView(avatar)
       avatar.updateMatrixWorld()
@@ -213,6 +233,7 @@ async function start(){
     if(disposed || context?.lost)return
     frames.reset()
     scale.reset()
+    cullingReady=false
     if(repeated && quality.automatic)scale.restart(.7)
     resize()
     sizeBuffer()
@@ -224,7 +245,6 @@ async function start(){
       stats?.dispose()
       gpu?.dispose()
       stats=gpu=null
-      mirrors.invalidate()
     },
     resume(repeated){
       resume(repeated)

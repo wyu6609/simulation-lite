@@ -129,7 +129,7 @@ function joint(parent, x, y, z) {
   return part
 }
 
-export function makeWalker() {
+export function makeWalker(reflection = true) {
   const root = new T.Group()
   root.name = 'Player'
   const material = new T.MeshLambertMaterial({
@@ -138,35 +138,39 @@ export function makeWalker() {
   })
   const spine = joint(root, 0, 0, 0)
   const cloth = material
-  const neck = tailor(material, neckline)
-  neck.name = 'Player neckline'
-  neck.layers.set(1)
-  spine.add(neck,tailor(cloth, loft=>loft(fleece,[[620,62,86],[534,116,221],[368,148,202],[145,137,176],[15,148,171],[-42,113,135]],.78,9)))
-  spine.children[1].name = "Driver full-zip fleece"
-  const head = joint(spine, 0, 0.65, 0)
-  head.name = 'Player head'
-  head.layers.set(1)
-  const skull=batch(head,'Reflection')
-  skull.ball(0xe8aa86,-.042,.085,0,.116,.153,.11)
-  skull.ball(0x282330,-.021,.17,0,.127,.098,.117)
-  skull.ball(0xd89278,-.155,.07,0,.02,.022,.017)
-  skull.box(0x663c39,-.144,.034,0,.013,.009,.054)
-  skull.finish().layers.set(1)
-  const eyes=batch(head,'Eyes')
-  for(const side of [-1,1]) eyes.ball(0x322435,-.146,0,side*.04,.012,.009,.01)
-  const lids=eyes.finish()
-  lids.layers.set(1)
-  lids.position.y=.094
-  function look(pitch, time) {
-    // Counter the walker's shoulder swing to keep the gaze level. In this
-    // skeleton a positive rotation around Z lowers the nose.
-    head.rotation.set(
-      -spine.rotation.x,
-      -spine.rotation.y,
-      -spine.rotation.z - T.MathUtils.clamp(pitch * 0.75, -0.65, 0.52),
-    )
-    const phase = (time + 0.52 * sin(0.83 * time)) % 4.1
-    lids.scale.y = .1 + .9 * T.MathUtils.smoothstep(Math.abs(phase - 2.2), .012, .114)
+  const torso=tailor(cloth, loft=>loft(fleece,[[620,62,86],[534,116,221],[368,148,202],[145,137,176],[15,148,171],[-42,113,135]],.78,9))
+  torso.name = "Driver full-zip fleece"
+  spine.add(torso)
+  let look=()=>{}
+  if(reflection){
+    const neck = tailor(material, neckline)
+    neck.name = 'Player neckline'
+    neck.layers.set(1)
+    spine.add(neck)
+    const head = joint(spine, 0, 0.65, 0)
+    head.name = 'Player head'
+    head.layers.set(1)
+    const skull=batch(head,'Reflection')
+    skull.ball(0xe8aa86,-.042,.085,0,.116,.153,.11)
+    skull.ball(0x282330,-.021,.17,0,.127,.098,.117)
+    skull.ball(0xd89278,-.155,.07,0,.02,.022,.017)
+    skull.box(0x663c39,-.144,.034,0,.013,.009,.054)
+    skull.finish().layers.set(1)
+    const eyes=batch(head,'Eyes')
+    for(const side of [-1,1]) eyes.ball(0x322435,-.146,0,side*.04,.012,.009,.01)
+    const lids=eyes.finish()
+    lids.layers.set(1)
+    lids.position.y=.094
+    look = function(pitch, time) {
+      // Counter the walker's shoulder swing to keep the gaze level.
+      head.rotation.set(
+        -spine.rotation.x,
+        -spine.rotation.y,
+        -spine.rotation.z - T.MathUtils.clamp(pitch * 0.75, -0.65, 0.52),
+      )
+      const phase = (time + 0.52 * sin(0.83 * time)) % 4.1
+      lids.scale.y = .1 + .9 * T.MathUtils.smoothstep(Math.abs(phase - 2.2), .012, .114)
+    }
   }
   root.add(
     tailor(material, (loft) =>

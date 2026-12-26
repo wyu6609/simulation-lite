@@ -8,7 +8,7 @@ export function resources(scenes) {
   const arrays = new Set(), maps = new Set(), materials = new Set()
   let geometry = 0, textures = 0, objects = 0, visible = 0
   function buffer(attr) {
-    const a = attr?.array
+    const a = attr?.array ?? attr?.data?.array
     if (a && !arrays.has(a)) {
       arrays.add(a)
       geometry += a.byteLength
@@ -116,6 +116,7 @@ export function performancePanel(renderer, scenes, resolution, frames, quality) 
         `${Math.round(draws/count)} draws  ${Math.round(triangles/count).toLocaleString('en-US')} triangles`,
         `Scene  ${visible} enabled  ${hidden} hidden`,
         `Est. MiB  ${mib(geometry)} mesh  ${mib(textures)} textures`,
+        `GPU objects  ${renderer.info.memory.geometries} geo  ${renderer.info.memory.textures} tex`,
         `Post  ${mib(0)} MiB`,
       ].join('\n')
       count = cpu = draws = triangles = 0

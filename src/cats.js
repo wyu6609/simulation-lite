@@ -197,7 +197,7 @@ function shadowMaterial() {
   return new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false })
 }
 
-function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) {
+function makeCat(id, material, contact, shadowGeometry, random, pocket, bedroomPocket, reserve) {
   const root = new THREE.Group()
   const others = []
   const { name, size, tilt: headTilt, ear: earAngle } = coats[id]
@@ -209,7 +209,7 @@ function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) 
   const parts = catSkeleton()
   const { bones, torso, head, ears, lids, legs, tail, heart, mouth, tongue } = parts
   root.add(buildCat(parts, coats[id], material))
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.64), id === 2 ? contact : contact.clone())
+  const shadow = new THREE.Mesh(shadowGeometry, id === 2 ? contact : contact.clone())
   shadow.rotation.x = -PI / 2
   shadow.position.y = 0.003
   shadow.raycast = () => {}
@@ -249,12 +249,15 @@ function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) 
     elevation = watching ? -0.3 : 0
   function pet() {
     // Continue from the current pose on a repeat tap.
+    // Time spent unseen precedes this new interaction.
+    skipped = 0
     startLove = love
     sincePet = 0
   }
   function carry() {
     if (held || returning || !grounded) return false
     finishPose()
+    skipped = 0
     held = true
     carriedTime = 0
     sincePet = Infinity
@@ -330,7 +333,9 @@ function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) 
   // Movement and gaze continue off screen. A mirror or the main camera
   // can expose a cat this frame, so resolve its latest pose before the
   // first matrix pass. The roamer reuses one sample until the next tick.
-  let pending = null, lastPose = -Infinity, skipped = 0
+  let pending = null, lastPose = -Infinity, skipped = 0, wasVisible = true
+  // Includes the 0.56 m skin sphere, head/heart, and contact plane at rest.
+  const envelope = new THREE.Sphere(new THREE.Vector3(), 1)
   function finishPose() {
     if (!pending) return
     const t = lastPose + id * 4.41
@@ -342,14 +347,20 @@ function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) 
     finishPose()
     updateWorld.call(this, force)
   }
-  function update(time, dt = 0, eye, low, balanced, paced) {
+  function update(time, dt = 0, eye, low, balanced, paced, frustum) {
     const rate = paced ? 12 : 24
-    // Stagger distant resting poses. Keep contact, travel and reactions
-    // at input rate, and integrate the full elapsed time for gaze easing.
-    if ((low || balanced) && eye && !move && !held && !returning && !lowering && !blend &&
-        !love && !heartLift && meowAge === 1 && sincePet > 2 &&
+    // Only quiet, stationary cats may skip poses. The conservative sphere
+    // prevents edge popping; route, carry, contact and reactions stay live.
+    // Sample immediately upon re-entry, even within a paced pose interval.
+    const quiet = !move && !held && !returning && !lowering && !blend &&
+      !love && !heartLift && meowAge === 1 && sincePet > 2
+    if (quiet && frustum) envelope.center.copy(root.position)
+    const visible = !quiet || !frustum || frustum.intersectsSphere(envelope)
+    const reentered = !wasVisible && visible
+    wasVisible = visible
+    if (quiet && (!visible || (!reentered && (low || balanced) && eye &&
         root.position.distanceToSquared(eye) > 3.5**2 &&
-        Math.floor(time*rate + id*.29) === Math.floor(lastPose*rate + id*.29)) {
+        Math.floor(time*rate + id*.29) === Math.floor(lastPose*rate + id*.29)))) {
       root.userData.reusePose = !pending
       skipped += dt
       return
@@ -537,6 +548,7 @@ function makeCat(id, material, contact, random, pocket, bedroomPocket, reserve) 
     get returning() { return !!returning },
     get canCarry() { return !held && !returning && grounded },
     meow(seconds = 0.56) {
+      skipped = 0
       meowAge = 0
       meowDuration = clamp(seconds, 0.2, 2)
     },
@@ -564,7 +576,8 @@ export function createCats(scene, random = Math.random, pocket, bedroomPocket) {
       `)
   }
   const contact = shadowMaterial()
-  const cats = coats.map((_, id) => makeCat(id, material, contact, random, pocket, bedroomPocket, reserve))
+  const shadowGeometry = new THREE.PlaneGeometry(0.38, 0.64)
+  const cats = coats.map((_, id) => makeCat(id, material, contact, shadowGeometry, random, pocket, bedroomPocket, reserve))
   // Active return routes keep their array. Protect both the cat taking
   // off and her landing spot until she has all four paws on the ground.
   function reserve(id, previous, next) {
@@ -580,9 +593,9 @@ export function createCats(scene, random = Math.random, pocket, bedroomPocket) {
   }
   return {
     cats,
-    update(time, dt, eye, low, balanced) {
+    update(time, dt, eye, low, balanced, frustum) {
       const paced = scene.userData.tier === 0 && scene.userData.constrained
-      for (const cat of cats) cat.update(time, dt, eye, low, balanced, paced)
+      for (const cat of cats) cat.update(time, dt, eye, low, balanced, paced, frustum)
     },
   }
 }

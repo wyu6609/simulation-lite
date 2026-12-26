@@ -10,7 +10,7 @@ const down = new T.Vector3(0, -1, 0)
 // The character faces local -X. Convert to the camera's -Z
 // convention only at the hips, keeping every joint in the original frame.
 export function createPlayerBody(scene) {
-  const { root, spine, look, left, right } = makeWalker()
+  const { root, spine, look, left, right } = makeWalker(false)
   const limbs = [left, right]
   scene.add(root)
   const phone = createSmartphone()

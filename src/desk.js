@@ -2,6 +2,7 @@ import * as T from 'three'
 import {batch,group,pane,shadows,ink,green,oak,white,wood} from './batch.js'
 import {deskChair} from './navigation.js'
 import {hammocks,hammockPost} from './hammocks.js'
+import {createFanRotors} from './fanRotors.js'
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 
 function curved(g){
@@ -48,7 +49,6 @@ function computer(root){
   box(0x68e1f3,-.028,.213,.103,.327,.006,.006)
   for(let i=0;i<8;i++)box(0x514c60,-.165+.03*i,.189,.102,.011,.017,.007)
   for(let i=0;i<2;i++)box(i?0xb8a4ff:0xff8ab5,.016+i*.022,.35,-.045,.012,.133,.043)
-  const fans=batch(pc,'Fan rotors')
   const rings=[[-.088,.327,.063],[.147,.348,.066],[.147,.198,.066],[-.1,.109,.04],[.018,.109,.04]]
   const spin=[]
   for(const [x,y,r] of rings){
@@ -57,15 +57,10 @@ function computer(root){
     b.face(y<.3?0x6cf6ee:0xe29afa,x,y,z+.041,r*.923)
     b.face(black,x,y,z+.049,r*.784)
     cyl(0xaba1d9,x,y,z+.053,r*.229,.015,1,[Math.PI/2,0,0])
-    for(let i=0;i<6;i++){
-      const a=Math.PI*i/3
-      fans.box(0x8f8fb9,x+Math.cos(a)*r*.448,y+Math.sin(a)*r*.448,z+.054,r*.572,r*.122,.004,[0,0,a+.38])
-    }
-    spin.push({x,y})
+    spin.push([x,y,r,z+.054])
   }
   b.finish()
-  const rotor=fans.finish(), pos=rotor.geometry.attributes.position
-  const rest=pos.array.slice(),vertices=pos.count/spin.length
+  const {rotate}=createFanRotors(pc,spin)
   const glass=pane(pc,'Panoramic case glass',0,.251,.141,.455,.384)
   glass.material.opacity=.105
   const sideGlass=pane(pc,'Side glass',.23,.251,0,.274,.384,Math.PI/2)
@@ -74,13 +69,7 @@ function computer(root){
   function turn(time){
     if(reduced.matches || !pc.visible || time-last<.05)return
     last=time
-    const cos=Math.cos(8*time), sin=Math.sin(8*time)
-    for(let i=0;i<pos.count;i++){
-      const {x,y}=spin[Math.floor(i/vertices)]
-      const a=rest[i*3]-x,b=rest[i*3+1]-y
-      pos.setXY(i,x+a*cos-b*sin,y+a*sin+b*cos)
-    }
-    pos.needsUpdate=true
+    rotate(time)
   }
   return {glass,sideGlass,turn}
 }
