@@ -126,7 +126,7 @@ export function createComputer(screen, camera, view, sound, { frame, siteOrigin,
     opened = false,
     ready = false,
     visited = false
-  let introFrame, delayed, animation
+  let introPending = false, delayed, animation
   // The primary screen is bolted to the desk. Its local transform stays
   // fixed even as the chair turns or the browser changes orientation.
   screen.updateWorldMatrix(true, false)
@@ -171,7 +171,7 @@ export function createComputer(screen, camera, view, sound, { frame, siteOrigin,
   function open() {
     if (!active() || opened) return
     opened = true
-    cancelAnimationFrame(introFrame)
+    introPending = false
     animation?.cancel?.()
     cursor.hidden = true
     if (ready) reveal()
@@ -189,7 +189,7 @@ export function createComputer(screen, camera, view, sound, { frame, siteOrigin,
     if (ready && active()) frame.contentWindow?.postMessage('simulation:stand', siteOrigin)
     seated = phone = onFoot = false
     projected = false
-    cancelAnimationFrame(introFrame)
+    introPending = false
     clearTimeout(delayed)
     animation?.cancel?.()
     cursor.hidden = true
@@ -218,9 +218,9 @@ export function createComputer(screen, camera, view, sound, { frame, siteOrigin,
     // The one-time cursor click is independent of the walking camera.
     // Still honor a visitor's explicit system-wide accessibility preference.
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return open()
-    // Let the first WebGL draw finish compiling shaders before starting
-    // the cursor. Startup time must not consume the click animation.
-    introFrame = requestAnimationFrame(playIntro)
+    // The first draw may spend seconds compiling on an older phone.
+    // Start the cursor and CSS click together once the monitor is visible.
+    introPending = true
   }
   function readOnFoot() {
     if (active()) return
@@ -349,6 +349,10 @@ export function createComputer(screen, camera, view, sound, { frame, siteOrigin,
     if (!last.equals(css)) {
       monitor.style.transform = perspective ? 'matrix3d(' + m.join(',') + ')' : flatten(m, projection)
       last.copy(css)
+    }
+    if (introPending) {
+      introPending = false
+      playIntro()
     }
   }
   return {

@@ -20,6 +20,14 @@ test.beforeEach(async ({ page, context }) => {
   await page.addInitScript(() => {
     localStorage.setItem("simulation-lite:intro:v1","seen")
     window.cursorClicks = 0
+    const animate = Element.prototype.animate
+    if (animate) Element.prototype.animate = function (...args) {
+      if (this.id === 'screenCursor') {
+        const monitor = document.getElementById('monitor')
+        window.introOnScreen = !monitor.hidden && Boolean(monitor.style.transform)
+      }
+      return animate.apply(this,args)
+    }
     document.addEventListener('animationstart', event => {
       if (event.target.id === 'screenCursor' && event.animationName === 'click-flash') window.cursorClicks++
     })
@@ -143,6 +151,7 @@ test('the monitor browses projects and keeps its page through zoom and walking',
   test.setTimeout(120_000)
   await expect(page.locator('#pose')).toContainText('Stand up')
   await waitForMonitor(page)
+  expect(await page.evaluate(() => window.introOnScreen)).toBe(true)
   expect(await page.evaluate(() => window.cursorClicks)).toBe(1)
   const frame = page.locator('#desktopSite')
   const site = await (await frame.elementHandle()).contentFrame()

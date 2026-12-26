@@ -33,13 +33,13 @@ import {group} from './batch.js'
 const view=document.querySelector('#view')
 
 async function start(){
-  loading.step('Starting the apartment',5)
+  loading.step('Starting the apartment',8)
   const sound=createSound()
   const setting=startupSetting(await introChoice(),window)
   const touch=matchMedia('(any-pointer: coarse)').matches
   const recovery=startupRecovery(setting,window)
   const quality=qualityMenu(setting,touch,recovery.recovered)
-  await loading.stage('Starting the apartment',8)
+  // Report unavailable graphics even if the browser hasn't delivered a frame.
   let renderer
   try{
     renderer=new T.WebGLRenderer({canvas:view,antialias:false,alpha:false,powerPreference:'default'})
